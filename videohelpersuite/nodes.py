@@ -684,7 +684,11 @@ class VideoCombine:
                 # Return this file with audio to the webui.
                 # It will be muted unless opened or saved with right click
                 file = output_file_with_audio
-        if extra_options.get("VHS_KeepIntermediate", True) == False or (only_final_output and len(output_files) > 2):
+        if only_final_output and len(output_files) > 1:
+            for intermediate in output_files[:-1]:
+                if os.path.exists(intermediate):
+                    os.remove(intermediate)
+        elif extra_options.get("VHS_KeepIntermediate", True) == False:
             for intermediate in output_files[1:-1]:
                 if os.path.exists(intermediate):
                     os.remove(intermediate)
