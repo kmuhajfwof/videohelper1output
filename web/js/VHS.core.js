@@ -430,6 +430,12 @@ function fitHeight(node) {
     node.setSize([node.size[0], node.computeSize([node.size[0], node.size[1]])[1]])
     node?.graph?.setDirtyCanvas(true);
 }
+function fitProportional(node) {
+    const pw = node.widgets?.find(w => w.name === "videopreview");
+    if (pw) pw._fitProportional = true;
+    fitHeight(node);
+    if (pw) pw._fitProportional = false;
+}
 function startDraggingItems(node, pointer) {
     app.canvas.emitBeforeChange()
     app.canvas.graph?.beforeChange()
@@ -930,10 +936,14 @@ function addAudioPreview(nodeType, isInput=true) {
 function addVideoPreview(nodeType, isInput=true) {
     chainCallback(nodeType.prototype, "onNodeCreated", function() {
         var element = document.createElement("div");
+        element.style['position'] = "relative"
+        element.style['width'] = "100%"
+        element.style['overflow'] = "visible"
         const previewNode = this;
         var previewWidget = this.addDOMWidget("videopreview", "preview", element, {
             serialize: false,
             hideOnZoom: false,
+            getMinHeight() { return 100; },
             getValue() {
                 return element.value;
             },
@@ -942,17 +952,46 @@ function addVideoPreview(nodeType, isInput=true) {
             },
         });
         allowDragFromWidget(previewWidget)
+        // Override layout sizing so the widget can grow when the node is stretched
+        previewWidget.computeLayoutSize = function(node) {
+            if (this.aspectRatio && !this.parentEl?.hidden) {
+                return {minHeight: 100, maxHeight: undefined, minWidth: 0};
+            }
+            return {minHeight: 0, maxHeight: 0, minWidth: 0};
+        }
         previewWidget.computeSize = function(width) {
             if (this.aspectRatio && !this.parentEl.hidden) {
-                let height = (previewNode.size[0]-20)/ this.aspectRatio + 10;
-                if (!(height > 0)) {
-                    height = 0;
+                let propHeight = (previewNode.size[0]-20)/ this.aspectRatio + 10;
+                if (!(propHeight > 0)) {
+                    propHeight = 0;
                 }
-                this.computedHeight = height + 10;
-                return [width, height];
+                // When _fitProportional is set, return proportional height (for initial/toggle sizing)
+                if (this._fitProportional) {
+                    this.computedHeight = propHeight + 10;
+                    return [width, propHeight];
+                }
+                // Return small minimum; don't set computedHeight so framework
+                // layout can use its own allocated height
+                return [width, 100];
             }
             return [width, -4];//no loaded src, widget should not display
         }
+        // Sync the DOM element height on every draw frame so the
+        // preview fills all remaining space below it in the node
+        chainCallback(previewWidget, "draw", function(ctx, node, widgetWidth, widgetY, widgetHeight) {
+            if (!this.aspectRatio || this.parentEl?.hidden) return;
+            const bottomPadding = 22;
+            let remaining = previewNode.size[1] - widgetY - bottomPadding;
+            if (remaining < 100) remaining = 100;
+            this.computedHeight = remaining;
+            element.style.height = remaining + "px";
+            this.parentEl.style.height = remaining + "px";
+            // Ensure framework wrapper doesn't clip the overflowing preview
+            let wrapper = element.parentElement;
+            if (wrapper && wrapper !== document.body) {
+                wrapper.style.overflow = "visible";
+            }
+        });
         element.addEventListener('contextmenu', (e)  => {
             e.preventDefault()
             return app.canvas._mousedown_callback(e)
@@ -983,17 +1022,28 @@ function addVideoPreview(nodeType, isInput=true) {
             muted: app.ui.settings.getSettingValue("VHS.DefaultMute")}
         previewWidget.parentEl = document.createElement("div");
         previewWidget.parentEl.className = "vhs_preview";
+        previewWidget.parentEl.style['position'] = "absolute"
+        previewWidget.parentEl.style['top'] = "0"
+        previewWidget.parentEl.style['left'] = "0"
         previewWidget.parentEl.style['width'] = "100%"
+        previewWidget.parentEl.style['height'] = "100%"
+        previewWidget.parentEl.style['background'] = "#000"
+        previewWidget.parentEl.style['display'] = "flex"
+        previewWidget.parentEl.style['alignItems'] = "center"
+        previewWidget.parentEl.style['justifyContent'] = "center"
+        previewWidget.parentEl.style['overflow'] = "hidden"
         element.appendChild(previewWidget.parentEl);
         previewWidget.videoEl = document.createElement("video");
         previewWidget.videoEl.controls = false;
         previewWidget.videoEl.loop = true;
         previewWidget.videoEl.muted = true;
         previewWidget.videoEl.style['width'] = "100%"
+        previewWidget.videoEl.style['height'] = "100%"
+        previewWidget.videoEl.style['objectFit'] = "contain"
         previewWidget.videoEl.addEventListener("loadedmetadata", () => {
 
             previewWidget.aspectRatio = previewWidget.videoEl.videoWidth / previewWidget.videoEl.videoHeight;
-            fitHeight(this);
+            fitProportional(this);
         });
         previewWidget.videoEl.addEventListener("error", () => {
             //TODO: consider a way to properly notify the user why a preview isn't shown.
@@ -1009,10 +1059,12 @@ function addVideoPreview(nodeType, isInput=true) {
 
         previewWidget.imgEl = document.createElement("img");
         previewWidget.imgEl.style['width'] = "100%"
+        previewWidget.imgEl.style['height'] = "100%"
+        previewWidget.imgEl.style['objectFit'] = "contain"
         previewWidget.imgEl.hidden = true;
         previewWidget.imgEl.onload = () => {
             previewWidget.aspectRatio = previewWidget.imgEl.naturalWidth / previewWidget.imgEl.naturalHeight;
-            fitHeight(this);
+            fitProportional(this);
         };
         previewWidget.parentEl.appendChild(previewWidget.videoEl)
         previewWidget.parentEl.appendChild(previewWidget.imgEl)
@@ -1212,7 +1264,7 @@ function addPreviewOptions(nodeType) {
             }
             previewWidget.value.hidden = !previewWidget.value.hidden;
             previewWidget.parentEl.hidden = previewWidget.value.hidden;
-            fitHeight(this);
+            fitProportional(this);
 
         }});
         optNew.push({content: "Sync preview", callback: () => {
@@ -1291,7 +1343,7 @@ function addFormatWidgets(nodeType, nodeData) {
                     this.addInput(w.name, w.config[0], {widget: {name: w.name}})
                 }
             }
-            fitHeight(this);
+            fitProportional(this);
             formatWidgetsCount = newWidgets.length;
         });
     });
